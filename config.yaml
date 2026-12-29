@@ -1,0 +1,85 @@
+# ==============================================================================
+# Configuración del Servidor Central de Ajedrez Robótico (4 Nodos)
+# ==============================================================================
+# Todos los equipos deben estar en la misma red WiFi 2.4 GHz (router dedicado o
+# hotspot de esta PC). Ajusta las IPs reales antes de la partida.
+
+server:
+  host: "0.0.0.0"
+  port: 8000
+  log_level: "info"
+
+game:
+  id_partida: "P1"
+  # "shared_board": 1 tablero físico compartido (ambos brazos frente a frente)
+  # "two_boards":   2 tableros separados en espejo
+  board_mode: "shared_board"
+  # "robot_vs_robot" | "human_vs_robot_white" | "human_vs_robot_black" | "manual"
+  game_mode: "robot_vs_robot"
+  # Si true, espera confirmación de la cámara tras cada movimiento del brazo
+  verify_after_arm_move: true
+  # Tiempo máximo (s) esperando que la visión confirme el tablero tras mover el brazo
+  verify_timeout_s: 5.0
+  # Si true, al pulsar "Iniciar partida" en modo robot_vs_robot juegan solos turno a turno
+  auto_play_on_start: true
+  auto_play_turn_delay_s: 2.5
+  # Ruta opcional a stockfish.exe local (respaldo si la PC de visión no envía mejor jugada)
+  stockfish_path: "../entrega_v2/tools/stockfish/stockfish.exe"
+  stockfish_time_s: 0.3
+
+# Red WiFi de las 2 cámaras ESP32-CAM de visión (coincide con GUIA_CONEXION_4_GRUPOS.md)
+vision_nodes:
+  blancas:
+    pc_ip: "192.168.0.11"
+    esp32_cam_ip: "192.168.0.210"
+    capture_url: "http://192.168.0.210/capture"
+  negras:
+    pc_ip: "192.168.0.12"
+    esp32_cam_ip: "192.168.0.211"
+    capture_url: "http://192.168.0.211/capture"
+
+# Configuración de los 2 brazos robóticos
+# Tipos de adaptador soportados:
+#   - "mock"          : Brazo simulado (ideal para probar el servidor sin hardware)
+#   - "flutter_http"  : Brazo 1 (app Flutter brazo-robotico en celular Android :8080)
+#   - "esp32_ws"      : Brazo 2 (firmware BrazoRobotica por WiFi WebSocket ws://<ip>/ws)
+#   - "esp32_serial"  : Brazo 2 Plan B (firmware BrazoRobotica por USB Serial 115200)
+#   - "esp32_tcp"     : ESP32 directo por TCP (comandos A a0..a5 o PROTOCOLO_BRAZO)
+arms:
+  blancas:
+    name: "Brazo Blancas (ESP32 WiFi TCP)"
+    adapter: "esp32_tcp"        # Conectado directo a brazo_blancas_wifi.ino (192.168.0.212:5000)
+    kinematics_mode: "central_ik"
+    kinematics_profile: "brazo_app_planar"
+    # Parámetros para adapter="flutter_http" (respaldo si usan el celular)
+    base_url: "http://192.168.0.212:8080"
+    token: "CAMBIAR_CLAVE_APP"
+    timeout_s: 180.0
+    # Parámetros para adapter="esp32_tcp" (ESP32 directo en RoboticaCubiculo_2G)
+    tcp_host: "192.168.0.212"
+    tcp_port: 5000
+    tcp_protocol: "raw_angles"  # "raw_angles" (A a0..a5) | "protocolo_brazo" (JUGADA ...)
+    # Coordenadas opcionales de zona de piezas de reserva para promoción (cm en sistema tablero)
+    promo_source: null
+
+  negras:
+    name: "Brazo Negras (ESP32-CAM + PCA9685)"
+    adapter: "esp32_ws"         # Hardware real en ws://192.168.0.213:80/ws (Plan B: "esp32_serial")
+    kinematics_mode: "hybrid"   # "hybrid" | "central_ik"
+    kinematics_profile: "brazo_dh_6dof"
+    # Parámetros para adapter="esp32_ws"
+    ws_url: "ws://192.168.0.213:80/ws"
+    move_mode: "all"            # "all" (servos simultáneos) | "seq" (1x1)
+    auto_home_after_move: true  # Envía {"type":"home"} tras cada jugada para despejar cámara
+    timeout_s: 180.0
+    # Parámetros para adapter="esp32_serial" (Plan B USB)
+    serial_port: "COM6"
+    baudrate: 115200
+    native_usb: false           # true si es ESP32-S3 USB nativo
+
+# Emisor UDP compatible con entrega_v2/docs/PROTOCOLO_ESPECTADOR.md
+spectator:
+  enabled: true
+  host: "192.168.0.255"         # IP de la PC espectadora (o 127.0.0.1 para pruebas locales)
+  port: 45454
+  heartbeat_interval_s: 10.0
