@@ -415,25 +415,38 @@ class ChessOrchestrator:
             mejor=self.last_best_move,
             detalle="Partida iniciada",
         )
-        # Si auto_play_on_start está activo en robot_vs_robot, arranca el bucle autónomo turno a turno
-        if self.cfg.game.auto_play_on_start and self.game_mode == "robot_vs_robot":
+        # Si auto_play_on_start está activo (y no estamos en modo solo-visión), arranca bucle autónomo
+        if (
+            self.cfg.game.auto_play_on_start
+            and not self.cfg.game.vision_driven_only
+            and self.game_mode == "robot_vs_robot"
+        ):
             self._start_autoplay_loop()
         else:
-            # Si la visión del turno ya envió una jugada IA válida y el brazo está conectado, ejecutarla ya
+            # Modo coordinado por las interfaces de las laptops de visión:
+            # Si la visión del turno ya envió una jugada IA válida para esta posición, ejecutarla;
+            # si no, el servidor espera en WAIT_VISION a que la laptop del turno la envíe.
             turn = self.current_turn_color()
+            cached_uci = self._vision_state[turn].best_move_uci
             if (
                 self.is_robot_turn(turn)
-                and self._vision_state[turn].best_move_uci
+                and cached_uci
                 and self._vision_state[turn].best_move_for_fen == self.board.fen().split()[0]
             ):
                 arm_st = await self.arms[turn].get_status()
                 if arm_st.connected and arm_st.ready and not arm_st.moving:
                     self._log(
                         "info",
-                        "game",
-                        f"Ejecutando jugada IA en caché de visión {turn}: {self._vision_state[turn].best_move_uci}",
+                        f"vision_{turn}",
+                        f"Ejecutando jugada recibida de laptop visión {turn}: {cached_uci}",
                     )
-                    self._schedule_auto_reply()
+                    self._schedule_vision_move(turn, cached_uci)
+            else:
+                self._log(
+                    "info",
+                    "game",
+                    f"Esperando jugada desde la interfaz de Visión {turn} (WS /ws/vision/{turn}, TCP o HTTP)",
+                )
 
         await self.broadcast_dashboard()
         return await self.get_snapshot()
@@ -687,10 +700,18 @@ class ChessOrchestrator:
         # 1. Fase de verificación post-movimiento de brazo
         if self.state == OrchestratorState.VERIFY_BOARD:
             expected = self._expected_board_placement or self.board.fen().split()[0]
-            if not obs.fen:
+            spec = self._last_unverified_spec
+            ok_verify = False
+            reason = ""
+            if obs.detected_uci and spec is not None and obs.detected_uci.strip().lower() == spec.uci:
+                ok_verify = True
+                reason = f"jugada {spec.uci} detectada directamente por cámara ({obs.side})"
+            elif obs.fen:
+                got = obs.fen.strip().split()[0]
+                ok_verify, reason = self._verify_move_squares(got, spec)
+            else:
                 return {"ok": False, "action": "verify_missing_fen", "state": self.state.value}
-            got = obs.fen.strip().split()[0]
-            ok_verify, reason = self._verify_move_squares(got, self._last_unverified_spec)
+
             if ok_verify:
                 if self._verify_timeout_task and not self._verify_timeout_task.done():
                     self._verify_timeout_task.cancel()
@@ -703,12 +724,40 @@ class ChessOrchestrator:
                 )
                 self._log("info", f"vision_{obs.side}", f"Jugada verificada por cámara ({reason})")
                 await self.broadcast_dashboard()
+                if self.state == OrchestratorState.WAIT_VISION:
+                    # Avisar a las 2 laptops de visión (tras devolver el ack) que el tablero quedó
+                    # verificado y ya corresponde al siguiente turno.
+                    next_turn = self.current_turn_color()
+                    next_fen = self.board.fen()
+
+                    async def _notify_next_turn() -> None:
+                        await asyncio.sleep(0.05)
+                        await self._broadcast_vision(
+                            {
+                                "type": "sync_fen",
+                                "id_partida": self.id_partida,
+                                "fen": next_fen,
+                                "turn": next_turn,
+                                "state": self.state.value,
+                            }
+                        )
+                        await self._broadcast_vision(
+                            {
+                                "type": "trigger_scan",
+                                "expected_fen": next_fen,
+                                "reason": "verified_next_turn",
+                            },
+                            side=next_turn,
+                        )
+
+                    asyncio.create_task(_notify_next_turn(), name="notify-next-turn-vision")
                 return {"ok": True, "action": "verified", "detail": reason, "state": self.state.value}
 
+            got_fen = obs.fen.strip().split()[0] if obs.fen else ""
             self._log(
                 "warn",
                 f"vision_{obs.side}",
-                f"Ficha aún no verificada en tablero: {reason} (esperado={expected}, cámara={got})",
+                f"Ficha aún no verificada en tablero: {reason} (esperado={expected}, cámara={got_fen})",
             )
             await self.broadcast_dashboard()
             return {
@@ -716,7 +765,7 @@ class ChessOrchestrator:
                 "action": "verify_mismatch",
                 "detail": reason,
                 "expected": expected,
-                "got": got,
+                "got": got_fen,
                 "state": self.state.value,
             }
 
@@ -745,9 +794,9 @@ class ChessOrchestrator:
                     self._log(
                         "info",
                         f"vision_{obs.side}",
-                        f"Jugada IA recibida ({obs.best_move_uci}) -> disparando brazo {turn}",
+                        f"Jugada recibida desde laptop visión {obs.side} ({obs.best_move_uci}) -> disparando brazo {turn}",
                     )
-                    self._schedule_auto_reply()
+                    self._schedule_vision_move(obs.side, obs.best_move_uci)
                 else:
                     self._log(
                         "warn",
@@ -833,6 +882,30 @@ class ChessOrchestrator:
             "triggered_engine_reply": triggered_reply,
             "state": self.state.value,
         }
+
+    def _schedule_vision_move(self, side: ColorSide, uci: str) -> None:
+        """Ejecuta exclusivamente la jugada propuesta por la laptop de visión del bando activo."""
+        if self._auto_reply_task and not self._auto_reply_task.done():
+            return
+
+        uci_clean = uci.strip().lower()
+
+        async def _runner() -> None:
+            try:
+                if self.state != OrchestratorState.WAIT_VISION or self.current_turn_color() != side:
+                    return
+                await self.execute_manual_move(
+                    uci_clean,
+                    execute_on_arm=True,
+                    source=f"vision_engine_{side}",
+                    expected_color=side,
+                )
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                self._log("warn", f"vision_{side}", f"Jugada '{uci_clean}' de visión {side} ignorada: {exc}")
+
+        self._auto_reply_task = asyncio.create_task(_runner(), name=f"vision-move-{side}")
 
     def _schedule_auto_reply(self) -> None:
         if self._auto_reply_task and not self._auto_reply_task.done():

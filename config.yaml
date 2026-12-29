@@ -21,11 +21,13 @@ game:
   # Si true, NO deja iniciar al otro brazo si las cámaras no confirman que la ficha se movió
   strict_verify: true
   # Tiempo máximo (s) esperando que la visión confirme el tablero tras mover el brazo
-  verify_timeout_s: 8.0
-  # Si true, al pulsar "Iniciar partida" en modo robot_vs_robot juegan solos turno a turno
-  auto_play_on_start: true
+  verify_timeout_s: 12.0
+  # false = el servidor NO juega solo; espera siempre a las interfaces de las 2 laptops de visión
+  auto_play_on_start: false
   auto_play_turn_delay_s: 2.5
-  # Ruta opcional a stockfish.exe local (respaldo si la PC de visión no envía mejor jugada)
+  # true = el servidor actúa solo como puente/coordinador (las jugadas vienen de las laptops de visión)
+  vision_driven_only: true
+  # Ruta opcional a stockfish.exe local (solo para el botón manual "Turno Motor IA" si se desea probar)
   stockfish_path: "../entrega_v2/tools/stockfish/stockfish.exe"
   stockfish_time_s: 0.3
 

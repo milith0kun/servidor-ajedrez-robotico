@@ -566,3 +566,104 @@ def test_strict_verify_blocks_next_arm_and_color_isolation():
             assert found_verified
             st2 = client.get("/api/state").json()
             assert st2["state"] == "WAIT_VISION" and st2["turn"] == "negras"
+
+
+def test_vision_driven_only_does_not_autoplay_and_uses_laptop_moves():
+    import time as _t
+
+    cfg = AppConfig(
+        game=GameSettings(
+            id_partida="P1",
+            board_mode="shared_board",
+            game_mode="robot_vs_robot",
+            verify_after_arm_move=True,
+            strict_verify=True,
+            verify_timeout_s=5.0,
+            auto_play_on_start=False,
+            vision_driven_only=True,
+            stockfish_path=None,
+        ),
+        spectator=SpectatorSettings(enabled=False, host="127.0.0.1", port=45454),
+    )
+    app = create_app(cfg, enable_tcp_bridge=False)
+    for arm in app.state.orchestrator.arms.values():
+        arm.step_delay_s = 0.01  # type: ignore[attr-defined]
+
+    with TestClient(app) as client:
+        with (
+            client.websocket_connect("/ws/vision/blancas") as ws_w,
+            client.websocket_connect("/ws/vision/negras") as ws_b,
+        ):
+            _ = ws_w.receive_json()
+            _ = ws_b.receive_json()
+
+            # Iniciar partida NO debe mover nada por sí solo
+            st = client.post("/api/game/start").json()
+            assert st["state"] == "WAIT_VISION"
+            _t.sleep(0.2)
+            assert len(client.get("/api/state").json()["move_history"]) == 0
+
+            # Visión Negras intenta enviar jugada fuera de turno -> ignorada
+            ws_b.send_json(
+                {
+                    "type": "board_observation",
+                    "side": "negras",
+                    "best_move_uci": "e7e5",
+                    "camera_ok": True,
+                    "aruco_ok": True,
+                }
+            )
+            _t.sleep(0.15)
+            assert len(client.get("/api/state").json()["move_history"]) == 0
+
+            # Visión Blancas envía su jugada e2e4 -> servidor la ejecuta en brazo blancas
+            ws_w.send_json(
+                {
+                    "type": "board_observation",
+                    "side": "blancas",
+                    "best_move_uci": "e2e4",
+                    "camera_ok": True,
+                    "aruco_ok": True,
+                }
+            )
+            _t.sleep(0.35)
+            st_mid = client.get("/api/state").json()
+            assert len(st_mid["move_history"]) == 1
+            assert st_mid["move_history"][0]["uci"] == "e2e4"
+            assert st_mid["move_history"][0]["source"] == "vision_engine_blancas"
+            assert st_mid["state"] == "VERIFY_BOARD"
+
+            # Visión Negras verifica mediante detected_uci que e2e4 ocurrió físicamente
+            ws_b.send_json(
+                {
+                    "type": "board_observation",
+                    "side": "negras",
+                    "detected_uci": "e2e4",
+                    "camera_ok": True,
+                    "aruco_ok": True,
+                }
+            )
+            _t.sleep(0.2)
+            st_after = client.get("/api/state").json()
+            assert st_after["state"] == "WAIT_VISION"
+            assert st_after["turn"] == "negras"
+
+            # Ahora Visión Negras envía e7e5 -> servidor la ejecuta en brazo negras
+            ws_b.send_json(
+                {
+                    "type": "board_observation",
+                    "side": "negras",
+                    "best_move_uci": "e7e5",
+                    "camera_ok": True,
+                    "aruco_ok": True,
+                }
+            )
+            st_final = {}
+            for _ in range(40):
+                _t.sleep(0.15)
+                st_final = client.get("/api/state").json()
+                if len(st_final["move_history"]) >= 2:
+                    break
+            assert len(st_final["move_history"]) == 2
+            assert st_final["move_history"][1]["uci"] == "e7e5"
+            assert st_final["move_history"][1]["source"] == "vision_engine_negras"

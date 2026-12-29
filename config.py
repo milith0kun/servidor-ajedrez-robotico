@@ -28,6 +28,7 @@ class GameSettings(BaseModel):
     verify_timeout_s: float = 15.0
     auto_play_on_start: bool = False
     auto_play_turn_delay_s: float = 2.5
+    vision_driven_only: bool = False
     stockfish_path: Optional[str] = "../entrega_v2/tools/stockfish/stockfish.exe"
     stockfish_time_s: float = 0.3
 
