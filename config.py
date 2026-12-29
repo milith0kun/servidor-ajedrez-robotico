@@ -24,6 +24,7 @@ class GameSettings(BaseModel):
         "manual",
     ] = "robot_vs_robot"
     verify_after_arm_move: bool = True
+    strict_verify: bool = False
     verify_timeout_s: float = 15.0
     auto_play_on_start: bool = False
     auto_play_turn_delay_s: float = 2.5

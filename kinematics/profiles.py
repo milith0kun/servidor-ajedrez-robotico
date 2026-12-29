@@ -50,14 +50,14 @@ class PlanarArmProfile:
     home_angles: list[float] = field(default_factory=lambda: [90.0, 90.0, 90.0, 90.0, 90.0, 90.0])
     retract_angles: list[float] = field(default_factory=lambda: [90.0, 90.0, 120.0, 60.0, 90.0, 70.0])
     # Calibración afín de tablero (cm en marco del brazo: centro de a1, h1, a8)
-    # Con base a ~17.5 cm del borde cercano -> a1 a x=19.0 cm (alcanza 48/64 casillas incl. e2->e4)
-    a1: tuple[float, float] = (19.0, 10.5)
-    h1: tuple[float, float] = (19.0, -10.5)
-    a8: tuple[float, float] = (40.0, 10.5)
+    # Con base a ~19 cm del borde cercano -> a1 a x=20.5 cm y z_clear=5.0 cm (incluye fila 1: f1, g1, etc.)
+    a1: tuple[float, float] = (20.5, 10.5)
+    h1: tuple[float, float] = (20.5, -10.5)
+    a8: tuple[float, float] = (41.5, 10.5)
     z_table_cm: float = 0.0
-    z_grip_cm: float = 2.0
-    z_clear_cm: float = 7.0
-    max_phi_dev_deg: float = 60.0
+    z_grip_cm: float = 1.5
+    z_clear_cm: float = 5.0
+    max_phi_dev_deg: float = 65.0
     grip_open_deg: float = 70.0
     grip_close_deg: float = 125.0
     discard_xy: tuple[float, float] = (18.0, 18.0)

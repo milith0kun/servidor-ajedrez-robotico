@@ -141,6 +141,7 @@ class TcpVisionBridge:
                             uci_to_run,
                             execute_on_arm=True,
                             source=f"vision_tcp_{side}",
+                            expected_color=side,
                         )
                         if res.get("ok"):
                             writer.write(b"DONE\n")

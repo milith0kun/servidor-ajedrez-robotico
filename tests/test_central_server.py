@@ -489,3 +489,80 @@ def test_tcp_vision_bridge_parser_and_http_observation():
         )
         assert r.status_code == 200
         assert r.json()["action"] == "heartbeat_ack"
+
+
+def test_strict_verify_blocks_next_arm_and_color_isolation():
+    cfg = AppConfig(
+        game=GameSettings(
+            id_partida="P1",
+            board_mode="shared_board",
+            game_mode="robot_vs_robot",
+            verify_after_arm_move=True,
+            strict_verify=True,
+            verify_timeout_s=1.0,
+            stockfish_path=None,
+        ),
+        spectator=SpectatorSettings(enabled=False, host="127.0.0.1", port=45454),
+    )
+    app = create_app(cfg, enable_tcp_bridge=False)
+    for arm in app.state.orchestrator.arms.values():
+        arm.step_delay_s = 0.01  # type: ignore[attr-defined]
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/vision/blancas") as ws_vis:
+            _ = ws_vis.receive_json()  # sync_fen inicial
+            client.post("/api/game/start")
+            _ = ws_vis.receive_json()
+            _ = ws_vis.receive_json()
+
+            # Ejecuta e2e4 -> entra en VERIFY_BOARD
+            r = client.post("/api/move/manual", json={"uci": "e2e4", "execute_on_arm": True})
+            assert r.status_code == 200 and r.json()["state"] == "VERIFY_BOARD"
+            for _ in range(3):
+                _ = ws_vis.receive_json()
+
+            # Cámara reporta que e2 sigue ocupada (la pieza NO se movió físicamente)
+            ws_vis.send_json(
+                {
+                    "type": "board_observation",
+                    "side": "blancas",
+                    "fen": chess.STARTING_FEN,
+                    "camera_ok": True,
+                    "aruco_ok": True,
+                }
+            )
+            ack = ws_vis.receive_json()
+            assert ack["ok"] is False and ack["action"] == "verify_mismatch"
+
+            # Esperar timeout estricto (1s) -> revierte jugada y vuelve a IDLE (bloquea al otro brazo)
+            import time as _t
+
+            _t.sleep(1.3)
+            st = client.get("/api/state").json()
+            assert st["state"] == "IDLE"
+            assert st["turn"] == "blancas"
+            assert len(st["move_history"]) == 0
+
+            # Ahora sí se verifica cuando e2 queda vacía y e4 tiene peón blanco (incluso con d8/e8 intercambiados)
+            client.post("/api/game/start")
+            r2 = client.post("/api/move/manual", json={"uci": "e2e4", "execute_on_arm": True})
+            assert r2.json()["state"] == "VERIFY_BOARD"
+            ws_vis.send_json(
+                {
+                    "type": "board_observation",
+                    "side": "blancas",
+                    "fen": "rnbkqbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b - - 0 1",
+                    "camera_ok": True,
+                    "aruco_ok": True,
+                }
+            )
+            # Drena mensajes hasta el ack de verificación
+            found_verified = False
+            for _ in range(10):
+                msg = ws_vis.receive_json()
+                if msg.get("type") == "ack" and msg.get("action") == "verified":
+                    found_verified = True
+                    break
+            assert found_verified
+            st2 = client.get("/api/state").json()
+            assert st2["state"] == "WAIT_VISION" and st2["turn"] == "negras"

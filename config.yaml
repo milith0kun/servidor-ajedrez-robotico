@@ -18,8 +18,10 @@ game:
   game_mode: "robot_vs_robot"
   # Si true, espera confirmación de la cámara tras cada movimiento del brazo
   verify_after_arm_move: true
+  # Si true, NO deja iniciar al otro brazo si las cámaras no confirman que la ficha se movió
+  strict_verify: true
   # Tiempo máximo (s) esperando que la visión confirme el tablero tras mover el brazo
-  verify_timeout_s: 5.0
+  verify_timeout_s: 8.0
   # Si true, al pulsar "Iniciar partida" en modo robot_vs_robot juegan solos turno a turno
   auto_play_on_start: true
   auto_play_turn_delay_s: 2.5
