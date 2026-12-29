@@ -525,6 +525,12 @@
           </div>
 
           <div class="controls-row">
+            <button class="warn" onclick="apiPost('/api/vision/swap')">⇄ Intercambiar Cámaras/Visión (B ↔ N)</button>
+            <button class="warn" onclick="apiPost('/api/arms/swap')">⇄ Intercambiar Brazos (B ↔ N)</button>
+            <span id="alignBadge" class="badge info">Alineación: Normal</span>
+          </div>
+
+          <div class="controls-row">
             <label class="inline">Tablero:
               <select id="selBoardMode" onchange="updateMode()">
                 <option value="shared_board">shared_board (1 tablero compartido)</option>
@@ -902,9 +908,19 @@ function renderSnapshot(snap) {
   document.getElementById("selBoardMode").value = snap.board_mode;
   document.getElementById("selGameMode").value = snap.game_mode;
   document.getElementById("chkVerify").checked = !!snap.verify_after_arm_move;
-  document.getElementById("engineStatus").textContent = snap.stockfish_local_available
-    ? "Motor: Stockfish local + Visión"
-    : "Motor: Visión / Heurística local";
+  document.getElementById("engineStatus").textContent = snap.vision_driven_only
+    ? "Modo: Coordinado por Laptops Visión (sin autoplay)"
+    : (snap.stockfish_local_available
+      ? "Motor: Stockfish local + Visión"
+      : "Motor: Visión / Heurística local");
+  const alignBadge = document.getElementById("alignBadge");
+  if (alignBadge) {
+    const parts = [];
+    if (snap.vision_swapped) parts.push("Cámaras B↔N");
+    if (snap.arms_swapped) parts.push("Brazos B↔N");
+    alignBadge.textContent = parts.length ? `Intercambiado: ${parts.join(" + ")}` : "Alineación: Normal";
+    alignBadge.className = "badge " + (parts.length ? "warn" : "info");
+  }
   if (snap.spectator) {
     document.getElementById("spectatorInfo").textContent =
       `UDP Espectador: ${snap.spectator.host}:${snap.spectator.port} (${snap.spectator.packets_sent} pkts)`;

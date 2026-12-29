@@ -137,11 +137,12 @@ class TcpVisionBridge:
                     writer.write(b"OK EJECUTAR\n")
                     await writer.drain()
                     try:
+                        effective_side = self.orchestrator.resolve_vision_side(side)
                         res = await self.orchestrator.execute_manual_move(
                             uci_to_run,
                             execute_on_arm=True,
-                            source=f"vision_tcp_{side}",
-                            expected_color=side,
+                            source=f"vision_tcp_{effective_side}",
+                            expected_color=effective_side,
                         )
                         if res.get("ok"):
                             writer.write(b"DONE\n")

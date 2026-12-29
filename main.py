@@ -131,6 +131,17 @@ def create_app(cfg: Optional[AppConfig] = None, enable_tcp_bridge: bool = True) 
     #  Control directo de brazos y E-STOP Global
     # ------------------------------------------------------------------
 
+    @app.post("/api/arms/swap")
+    async def arms_swap() -> dict[str, Any]:
+        try:
+            return await orchestrator.swap_arms()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/vision/swap")
+    async def vision_swap() -> dict[str, Any]:
+        return await orchestrator.swap_vision()
+
     @app.post("/api/arms/{color}/retract")
     async def arm_retract(color: str) -> dict[str, Any]:
         side = _validate_color(color)
@@ -188,10 +199,12 @@ def create_app(cfg: Optional[AppConfig] = None, enable_tcp_bridge: bool = True) 
 
     @app.post("/api/vision/observation")
     async def vision_observation(obs: VisionObservation) -> dict[str, Any]:
+        obs.side = orchestrator.resolve_vision_side(obs.side)
         return await orchestrator.handle_vision_observation(obs)
 
     @app.post("/api/vision/simulate")
     async def vision_simulate(obs: VisionObservation) -> dict[str, Any]:
+        obs.side = orchestrator.resolve_vision_side(obs.side)
         return await orchestrator.handle_vision_observation(obs)
 
     # ------------------------------------------------------------------
@@ -375,14 +388,15 @@ def create_app(cfg: Optional[AppConfig] = None, enable_tcp_bridge: bool = True) 
         if c not in ("blancas", "negras"):
             await ws.close(code=1008, reason="Color inválido")
             return
-        side: ColorSide = c  # type: ignore[assignment]
+        raw_side: ColorSide = c  # type: ignore[assignment]
         await ws.accept()
-        await orchestrator.register_vision(side, ws)
+        await orchestrator.register_vision(raw_side, ws)
         try:
             while True:
                 raw = await ws.receive_json()
                 if isinstance(raw, dict):
-                    raw.setdefault("side", side)
+                    effective_side = orchestrator.resolve_vision_side(raw_side)
+                    raw["side"] = effective_side
                     try:
                         obs = VisionObservation.model_validate(raw)
                     except Exception as exc:
@@ -393,7 +407,7 @@ def create_app(cfg: Optional[AppConfig] = None, enable_tcp_bridge: bool = True) 
         except WebSocketDisconnect:
             pass
         finally:
-            await orchestrator.unregister_vision(side, ws)
+            await orchestrator.unregister_vision(raw_side, ws)
 
     @app.websocket("/ws/dashboard")
     async def ws_dashboard(ws: WebSocket) -> None:

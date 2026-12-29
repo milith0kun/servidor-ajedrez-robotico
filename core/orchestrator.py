@@ -120,6 +120,8 @@ class ChessOrchestrator:
         self.events: deque[dict[str, Any]] = deque(maxlen=120)
         self.last_eval_cp: int = 0
         self.last_best_move: str = ""
+        self.arms_swapped: bool = False
+        self.vision_swapped: bool = False
 
     # ------------------------------------------------------------------
     #  Ciclo de vida
@@ -304,7 +306,8 @@ class ChessOrchestrator:
     #  Gestión de WebSockets (Visión y Dashboard)
     # ------------------------------------------------------------------
 
-    async def register_vision(self, side: ColorSide, ws: WebSocket) -> None:
+    async def register_vision(self, raw_side: ColorSide, ws: WebSocket) -> ColorSide:
+        side = self.resolve_vision_side(raw_side)
         self._vision_sockets[side].add(ws)
         vs = self._vision_state[side]
         vs.connected = True
@@ -321,12 +324,97 @@ class ChessOrchestrator:
             },
         )
         await self.broadcast_dashboard()
+        return side
 
-    async def unregister_vision(self, side: ColorSide, ws: WebSocket) -> None:
-        self._vision_sockets[side].discard(ws)
-        self._vision_state[side].connected = bool(self._vision_sockets[side])
-        self._log("warn", f"vision_{side}", f"Nodo de visión '{side}' desconectado")
+    async def unregister_vision(self, raw_side: ColorSide, ws: WebSocket) -> None:
+        removed_side: ColorSide = self.resolve_vision_side(raw_side)
+        for s in ("blancas", "negras"):
+            if ws in self._vision_sockets[s]:
+                self._vision_sockets[s].discard(ws)
+                removed_side = s  # type: ignore[assignment]
+            self._vision_state[s].connected = bool(self._vision_sockets[s])
+        self._log("warn", f"vision_{removed_side}", f"Nodo de visión '{removed_side}' desconectado")
         await self.broadcast_dashboard()
+
+    def resolve_vision_side(self, raw_side: ColorSide) -> ColorSide:
+        if not self.vision_swapped:
+            return raw_side
+        return "negras" if raw_side == "blancas" else "blancas"
+
+    async def swap_vision(self) -> dict[str, Any]:
+        """Intercambia la asignación de cámaras/visión entre Blancas y Negras en caliente."""
+        self.vision_swapped = not self.vision_swapped
+        self.cfg.vision_nodes["blancas"], self.cfg.vision_nodes["negras"] = (
+            self.cfg.vision_nodes["negras"],
+            self.cfg.vision_nodes["blancas"],
+        )
+        self._vision_sockets["blancas"], self._vision_sockets["negras"] = (
+            self._vision_sockets["negras"],
+            self._vision_sockets["blancas"],
+        )
+        self._vision_state["blancas"], self._vision_state["negras"] = (
+            self._vision_state["negras"],
+            self._vision_state["blancas"],
+        )
+        self._vision_state["blancas"].side = "blancas"
+        self._vision_state["negras"].side = "negras"
+        self._vision_state["blancas"].connected = bool(self._vision_sockets["blancas"])
+        self._vision_state["negras"].connected = bool(self._vision_sockets["negras"])
+
+        estado_txt = "INTERCAMBIADAS" if self.vision_swapped else "NORMAL"
+        self._log(
+            "info",
+            "config",
+            f"Cámaras/Visión alineadas -> {estado_txt} "
+            f"(Blancas={self.cfg.vision_nodes['blancas'].esp32_cam_ip}, "
+            f"Negras={self.cfg.vision_nodes['negras'].esp32_cam_ip})",
+        )
+        await self._broadcast_vision(
+            {
+                "type": "sync_fen",
+                "id_partida": self.id_partida,
+                "fen": self.board.fen(),
+                "turn": self.current_turn_color(),
+                "state": self.state.value,
+            }
+        )
+        await self.broadcast_dashboard()
+        return await self.get_snapshot()
+
+    async def swap_arms(self) -> dict[str, Any]:
+        """Intercambia qué brazo físico juega con Blancas vs Negras (conservando su cinemática)."""
+        if self.state in (OrchestratorState.ARM_EXECUTING, OrchestratorState.ARM_RETRACTING):
+            raise RuntimeError("No se pueden intercambiar brazos mientras hay un movimiento en curso.")
+        st_w, st_b = await asyncio.gather(
+            self.arms["blancas"].get_status(),
+            self.arms["negras"].get_status(),
+        )
+        if st_w.moving or st_b.moving:
+            raise RuntimeError("Espera a que ambos brazos terminen de moverse antes de intercambiarlos.")
+
+        self.arms_swapped = not self.arms_swapped
+        self.arms["blancas"], self.arms["negras"] = self.arms["negras"], self.arms["blancas"]
+        self.arms["blancas"].color = "blancas"
+        self.arms["negras"].color = "negras"
+
+        self.cfg.arms["blancas"], self.cfg.arms["negras"] = (
+            self.cfg.arms["negras"],
+            self.cfg.arms["blancas"],
+        )
+        self.kinematics.profiles["blancas"], self.kinematics.profiles["negras"] = (
+            self.kinematics.profiles["negras"],
+            self.kinematics.profiles["blancas"],
+        )
+
+        estado_txt = "INTERCAMBIADOS" if self.arms_swapped else "NORMAL"
+        self._log(
+            "info",
+            "config",
+            f"Brazos alineados -> {estado_txt} "
+            f"(Blancas={self.cfg.arms['blancas'].name}, Negras={self.cfg.arms['negras'].name})",
+        )
+        await self.broadcast_dashboard()
+        return await self.get_snapshot()
 
     async def register_dashboard(self, ws: WebSocket) -> None:
         self._dashboard_sockets.add(ws)
@@ -1333,6 +1421,9 @@ class ChessOrchestrator:
             "board_mode": self.board_mode,
             "game_mode": self.game_mode,
             "verify_after_arm_move": self.verify_after_arm_move,
+            "vision_driven_only": self.cfg.game.vision_driven_only,
+            "arms_swapped": self.arms_swapped,
+            "vision_swapped": self.vision_swapped,
             "stockfish_local_available": self._engine is not None,
             "eval_cp": self.last_eval_cp,
             "best_move": self.last_best_move,

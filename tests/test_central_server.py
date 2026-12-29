@@ -667,3 +667,34 @@ def test_vision_driven_only_does_not_autoplay_and_uses_laptop_moves():
             assert len(st_final["move_history"]) == 2
             assert st_final["move_history"][1]["uci"] == "e7e5"
             assert st_final["move_history"][1]["source"] == "vision_engine_negras"
+
+
+def test_swap_vision_and_swap_arms():
+    app = _make_test_app()
+    with TestClient(app) as client:
+        st0 = client.get("/api/state").json()
+        assert st0["vision_swapped"] is False
+        assert st0["arms_swapped"] is False
+        cam_w0 = st0["vision"]["blancas"]["esp32_cam_ip"]
+        cam_b0 = st0["vision"]["negras"]["esp32_cam_ip"]
+        arm_w0 = st0["arms"]["blancas"]["name"]
+        arm_b0 = st0["arms"]["negras"]["name"]
+
+        # Swap visión / cámaras
+        r_v = client.post("/api/vision/swap")
+        assert r_v.status_code == 200
+        sv = r_v.json()
+        assert sv["vision_swapped"] is True
+        assert sv["vision"]["blancas"]["esp32_cam_ip"] == cam_b0
+        assert sv["vision"]["negras"]["esp32_cam_ip"] == cam_w0
+
+        # Swap brazos
+        r_a = client.post("/api/arms/swap")
+        assert r_a.status_code == 200
+        sa = r_a.json()
+        assert sa["arms_swapped"] is True
+        assert sa["arms"]["blancas"]["name"] == arm_b0
+        assert sa["arms"]["negras"]["name"] == arm_w0
+        # Cinemática acompaña a cada brazo físico
+        assert app.state.orchestrator.kinematics.get_profile("blancas").profile_id == "brazo_dh_6dof"
+        assert app.state.orchestrator.kinematics.get_profile("negras").profile_id == "brazo_app_planar"
