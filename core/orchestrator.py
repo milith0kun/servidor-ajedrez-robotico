@@ -478,6 +478,8 @@ class ChessOrchestrator:
         self._last_unverified_spec = None
         self._log("info", "game", f"Partida {self.id_partida} iniciada ({self.game_mode} / {self.board_mode})")
 
+        if any(vs.paused for vs in self._vision_state.values()):
+            await self._broadcast_vision({"type": "resume_vision", "reason": "game_started"})
         await self._broadcast_vision(
             {
                 "type": "sync_fen",
@@ -605,7 +607,15 @@ class ChessOrchestrator:
             self.state = OrchestratorState.IDLE
 
         self._log("info", "game", f"Tablero reiniciado. Nueva partida: {self.id_partida}")
-        await self._broadcast_vision({"type": "resume_vision", "reason": "game_reset"})
+        await self._broadcast_vision(
+            {
+                "type": "reset_game",
+                "id_partida": self.id_partida,
+                "fen": self.board.fen(),
+                "turn": self.current_turn_color(),
+                "state": self.state.value,
+            }
+        )
         await self._broadcast_vision(
             {
                 "type": "sync_fen",
@@ -613,8 +623,10 @@ class ChessOrchestrator:
                 "fen": self.board.fen(),
                 "turn": self.current_turn_color(),
                 "state": self.state.value,
+                "reset": True,
             }
         )
+        await self._broadcast_vision({"type": "pause_vision", "reason": "game_reset"})
         self.spectator.emit_from_board(
             self.board,
             id_partida=self.id_partida,
