@@ -639,6 +639,37 @@ class ChessOrchestrator:
         await self.broadcast_dashboard()
         return await self.get_snapshot()
 
+    async def set_demo_mode(self, enabled: bool, start_now: bool = False) -> dict[str, Any]:
+        """Alterna entre Modo Demo Autónomo (Stockfish alternando ambos brazos) y Modo Real (Solo-Visión)."""
+        if enabled:
+            self.cfg.game.vision_driven_only = False
+            self.cfg.game.auto_play_on_start = True
+            self.cfg.game.strict_verify = False
+            self.cfg.game.auto_play_turn_delay_s = 1.5
+            self.verify_after_arm_move = False
+            self.game_mode = "robot_vs_robot"
+            self._log(
+                "info",
+                "config",
+                "MODO DEMO AUTÓNOMO ACTIVADO: el servidor alternará jugadas Stockfish entre Blancas y Negras",
+            )
+            if start_now:
+                await self.reset_game()
+                return await self.start_game()
+        else:
+            self._cancel_background_tasks()
+            self.cfg.game.vision_driven_only = True
+            self.cfg.game.auto_play_on_start = False
+            self.cfg.game.strict_verify = True
+            self.verify_after_arm_move = True
+            self._log(
+                "info",
+                "config",
+                "MODO REAL ACTIVADO: coordinado por laptops de visión + verificación estricta de cámara",
+            )
+        await self.broadcast_dashboard()
+        return await self.get_snapshot()
+
     async def update_mode(self, req: GameModeRequest) -> dict[str, Any]:
         if req.board_mode is not None:
             self.board_mode = req.board_mode
@@ -1434,6 +1465,7 @@ class ChessOrchestrator:
             "game_mode": self.game_mode,
             "verify_after_arm_move": self.verify_after_arm_move,
             "vision_driven_only": self.cfg.game.vision_driven_only,
+            "demo_mode": (not self.cfg.game.vision_driven_only) and self.cfg.game.auto_play_on_start,
             "arms_swapped": self.arms_swapped,
             "vision_swapped": self.vision_swapped,
             "stockfish_local_available": self._engine is not None,

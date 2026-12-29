@@ -521,12 +521,14 @@
           <div class="controls-row">
             <button class="success" onclick="apiPost('/api/game/start')">▶ Iniciar Partida</button>
             <button onclick="apiPost('/api/game/reset')">↺ Reiniciar</button>
-            <button class="primary" onclick="stepEngine()">🤖 Siguiente jugada IA (Stockfish + Brazo)</button>
+            <button class="primary" onclick="stepEngine()">🤖 1 Jugada IA</button>
+            <button class="primary" onclick="apiPost('/api/game/demo-mode', {enabled:true, start_now:true})">🎬 Demo Autónoma (B ↔ N)</button>
+            <button onclick="apiPost('/api/game/demo-mode', {enabled:false, start_now:false})">🎥 Modo Real (Visión)</button>
           </div>
 
           <div class="controls-row">
-            <button class="warn" onclick="apiPost('/api/vision/swap')">⇄ Intercambiar Cámaras/Visión (B ↔ N)</button>
-            <button class="warn" onclick="apiPost('/api/arms/swap')">⇄ Intercambiar Brazos (B ↔ N)</button>
+            <button class="warn" onclick="apiPost('/api/arms/swap')">⇄ Intercambiar Brazos (.212 ↔ .213)</button>
+            <button class="sm" onclick="apiPost('/api/vision/swap')">⇄ Intercambiar Cámaras (.210 ↔ .211)</button>
             <span id="alignBadge" class="badge info">Alineación: Normal</span>
           </div>
 
@@ -908,11 +910,13 @@ function renderSnapshot(snap) {
   document.getElementById("selBoardMode").value = snap.board_mode;
   document.getElementById("selGameMode").value = snap.game_mode;
   document.getElementById("chkVerify").checked = !!snap.verify_after_arm_move;
-  document.getElementById("engineStatus").textContent = snap.vision_driven_only
-    ? "Modo: Coordinado por Laptops Visión (sin autoplay)"
-    : (snap.stockfish_local_available
-      ? "Motor: Stockfish local + Visión"
-      : "Motor: Visión / Heurística local");
+  document.getElementById("engineStatus").textContent = snap.demo_mode
+    ? "🎬 MODO DEMO AUTÓNOMO (Servidor + Stockfish alternando B ↔ N)"
+    : (snap.vision_driven_only
+      ? "🎥 Modo Real: Coordinado por Laptops Visión"
+      : (snap.stockfish_local_available
+        ? "Motor: Stockfish local + Visión"
+        : "Motor: Visión / Heurística local"));
   const alignBadge = document.getElementById("alignBadge");
   if (alignBadge) {
     const parts = [];

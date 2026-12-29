@@ -107,6 +107,15 @@ def create_app(cfg: Optional[AppConfig] = None, enable_tcp_bridge: bool = True) 
     async def game_mode(req: GameModeRequest) -> dict[str, Any]:
         return await orchestrator.update_mode(req)
 
+    @app.post("/api/game/demo-mode")
+    async def game_demo_mode(body: dict[str, Any]) -> dict[str, Any]:
+        enabled = bool(body.get("enabled", True))
+        start_now = bool(body.get("start_now", False))
+        try:
+            return await orchestrator.set_demo_mode(enabled=enabled, start_now=start_now)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.post("/api/move/manual")
     async def manual_move(req: ManualMoveRequest) -> dict[str, Any]:
         try:
